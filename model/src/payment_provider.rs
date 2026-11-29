@@ -18,6 +18,32 @@ pub struct ProviderMethod {
     pub capabilities: Vec<String>,
     pub checkout: String,
     pub intent: String,
+    /// Agent-supplied credential kinds the method charges; requires the `delegated_credential` capability.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub delegated_credentials: Option<Vec<String>>,
+}
+
+/// The agent-supplied credential kinds a payment method can declare.
+pub const DELEGATED_CREDENTIAL_KINDS: &[&str] = &[
+    "shared_payment_token",
+    "network_token",
+    "ap2_payment_mandate",
+];
+
+impl ProviderMethod {
+    /// The credential kinds the method accepts; the capability alone means Shared Payment Tokens.
+    pub fn credential_kinds(&self) -> Vec<String> {
+        if !self
+            .capabilities
+            .iter()
+            .any(|c| c == "delegated_credential")
+        {
+            return vec![];
+        }
+        self.delegated_credentials
+            .clone()
+            .unwrap_or_else(|| vec!["shared_payment_token".into()])
+    }
 }
 pub fn validate_contract(m: &Manifest) -> Result<()> {
     let Some(p) = &m.payment_provider else {
@@ -52,14 +78,27 @@ pub fn validate_contract(m: &Manifest) -> Result<()> {
                 .countries
                 .iter()
                 .any(|c| c.len() != 2 || !c.bytes().all(|b| b.is_ascii_uppercase()))
-            || !["redirect", "embedded"].contains(&method.checkout.as_str())
+            || !["redirect", "embedded", "terminal"].contains(&method.checkout.as_str())
+            || ((method.checkout == "terminal")
+                != method.capabilities.iter().any(|c| c == "terminal"))
             || !["capture", "authorize"].contains(&method.intent.as_str())
             || !method.capabilities.iter().any(|c| c == &method.intent)
             || (method.capabilities.iter().any(|c| c == "multi_capture")
                 && ["capture", "authorize", "void"]
                     .iter()
                     .any(|required| !method.capabilities.iter().any(|c| c == required)))
-            || method.capabilities.len() > 8
+            || method.capabilities.len() > 12
+            || method.delegated_credentials.as_ref().is_some_and(|kinds| {
+                kinds.is_empty()
+                    || kinds.len() > DELEGATED_CREDENTIAL_KINDS.len()
+                    || kinds
+                        .iter()
+                        .any(|k| !DELEGATED_CREDENTIAL_KINDS.contains(&k.as_str()))
+                    || !method
+                        .capabilities
+                        .iter()
+                        .any(|c| c == "delegated_credential")
+            })
             || method.capabilities.iter().any(|c| {
                 ![
                     "capture",
@@ -71,6 +110,10 @@ pub fn validate_contract(m: &Manifest) -> Result<()> {
                     "multi_capture",
                     "details",
                     "instructions",
+                    "disputes",
+                    "payouts",
+                    "terminal",
+                    "delegated_credential",
                 ]
                 .contains(&c.as_str())
             })

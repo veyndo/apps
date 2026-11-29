@@ -194,6 +194,32 @@ fn multiple_capture_keeps_required_operational_dependencies() {
 }
 
 #[test]
+fn merchant_capabilities_and_the_terminal_checkout_belong_together() {
+    let mut m = package("payment-provider");
+    m.payment_provider.as_mut().unwrap().methods[0]
+        .capabilities
+        .extend([
+            "disputes".into(),
+            "payouts".into(),
+            "recurring".into(),
+            "vault".into(),
+        ]);
+    payment_provider::validate_contract(&m).unwrap();
+    let mut terminal = m.clone();
+    terminal.payment_provider.as_mut().unwrap().methods[0].checkout = "terminal".into();
+    assert!(payment_provider::validate_contract(&terminal).is_err());
+    terminal.payment_provider.as_mut().unwrap().methods[0]
+        .capabilities
+        .push("terminal".into());
+    payment_provider::validate_contract(&terminal).unwrap();
+    let mut stray = m.clone();
+    stray.payment_provider.as_mut().unwrap().methods[0]
+        .capabilities
+        .push("terminal".into());
+    assert!(payment_provider::validate_contract(&stray).is_err());
+}
+
+#[test]
 fn downstream_json_order_cannot_change_nested_package_fingerprints() {
     use veyndo_app_model::manifest::value_digest;
     let first: Value =
